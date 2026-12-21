@@ -10,6 +10,13 @@ from .cards import (
     draw_card,
 )
 from .database import CollectionDatabase
+from .rewards import (
+    DAILY_SCROLL_COUNT,
+    PROMO_CODES,
+    REFERRAL_SCROLL_COUNT,
+    format_scroll_rewards,
+    random_scroll_rewards,
+)
 from .telegram import TelegramAPI
 
 
@@ -52,11 +59,19 @@ def format_collection(cards):
 
 
 class FloudBot:
-    def __init__(self, api: TelegramAPI, database: CollectionDatabase, rng=None, images=None):
+    def __init__(
+        self,
+        api: TelegramAPI,
+        database: CollectionDatabase,
+        rng=None,
+        images=None,
+        bot_username="",
+    ):
         self.api = api
         self.database = database
         self.rng = rng or Random()
         self.images = images
+        self.bot_username = bot_username
 
     def handle_update(self, update):
         if "callback_query" in update:
@@ -67,14 +82,26 @@ class FloudBot:
     def handle_message(self, message):
         text = message.get("text", "")
         chat_id = message["chat"]["id"]
-        if text in ("/start", "/help"):
+        user_id = str(message["from"]["id"])
+        if text == "/start" or text.startswith("/start "):
+            parts = text.split(maxsplit=1)
+            if len(parts) == 2 and parts[1].startswith("ref_"):
+                self.handle_referral(chat_id, user_id, parts[1][4:])
+            self.send_start_menu(chat_id)
+        elif text == "/help":
             self.send_start_menu(chat_id)
         elif text == "/rarity":
             self.api.send_message(chat_id, format_rarities())
         elif text == "/collection":
-            self.send_collection(chat_id, str(message["from"]["id"]))
+            self.send_collection(chat_id, user_id)
         elif text == "/shards":
-            self.send_shards(chat_id, str(message["from"]["id"]))
+            self.send_shards(chat_id, user_id)
+        elif text == "/daily":
+            self.grant_daily(chat_id, user_id)
+        elif text == "/refer":
+            self.send_referral_link(chat_id, user_id)
+        elif text == "/code" or text.startswith("/code "):
+            self.handle_promo_code(chat_id, user_id, text)
         else:
             self.send_start_menu(chat_id)
 
@@ -92,6 +119,10 @@ class FloudBot:
             self.send_collection(chat_id, user_id)
         elif data == "shards":
             self.send_shards(chat_id, user_id)
+        elif data == "daily":
+            self.grant_daily(chat_id, user_id)
+        elif data == "refer":
+            self.send_referral_link(chat_id, user_id)
         elif data.startswith("craft:"):
             self.handle_craft_callback(chat_id, user_id, data)
         else:
@@ -154,6 +185,73 @@ class FloudBot:
             f"Осталось осколков этой редкости: {remaining}.",
         )
 
+    def grant_daily(self, chat_id, user_id):
+        rewards = random_scroll_rewards(DAILY_SCROLL_COUNT, self.rng)
+        if not self.database.claim_daily(user_id, rewards):
+            self.api.send_message(
+                chat_id,
+                "Ежедневный бонус уже получен сегодня. Приходите завтра.",
+            )
+            return
+        self.api.send_message(
+            chat_id,
+            f"Ежедневный бонус! +{DAILY_SCROLL_COUNT} прокрутов\n"
+            f"{format_scroll_rewards(rewards)}",
+        )
+
+    def send_referral_link(self, chat_id, user_id):
+        if not self.bot_username:
+            self.api.send_message(chat_id, "Реферальная ссылка пока недоступна.")
+            return
+        link = f"https://t.me/{self.bot_username}?start=ref_{user_id}"
+        self.api.send_message(
+            chat_id,
+            f"Ваша реферальная ссылка:\n{link}\n"
+            f"За каждого нового друга вы получите "
+            f"{REFERRAL_SCROLL_COUNT} прокрутов.",
+        )
+
+    def handle_referral(self, chat_id, user_id, inviter_id):
+        if not inviter_id or inviter_id == user_id:
+            return
+        rewards = random_scroll_rewards(REFERRAL_SCROLL_COUNT, self.rng)
+        if not self.database.register_referral(inviter_id, user_id, rewards):
+            return
+        self.api.send_message(
+            chat_id,
+            "Спасибо, что присоединились по реферальной ссылке! "
+            f"Пригласившему начислено {REFERRAL_SCROLL_COUNT} прокрутов.",
+        )
+        try:
+            self.api.send_message(
+                inviter_id,
+                "Друг присоединился по вашей реферальной ссылке! "
+                f"Вам начислено {REFERRAL_SCROLL_COUNT} прокрутов: "
+                f"{format_scroll_rewards(rewards)}.",
+            )
+        except RuntimeError:
+            pass
+
+    def handle_promo_code(self, chat_id, user_id, text):
+        parts = text.split(maxsplit=1)
+        if len(parts) != 2:
+            self.api.send_message(chat_id, "Использование: /code <промокод>")
+            return
+        code = parts[1].strip().upper()
+        if code not in PROMO_CODES:
+            self.api.send_message(chat_id, "Такого промокода нет.")
+            return
+        count = PROMO_CODES[code]
+        rewards = random_scroll_rewards(count, self.rng)
+        if not self.database.redeem_promo(user_id, code, rewards):
+            self.api.send_message(chat_id, "Вы уже использовали этот промокод.")
+            return
+        self.api.send_message(
+            chat_id,
+            f"Промокод активирован! +{count} прокрутов\n"
+            f"{format_scroll_rewards(rewards)}",
+        )
+
     def send_start_menu(self, chat_id):
         keyboard = [
             [{"text": label, "callback_data": f"universe:{universe_id}"}]
@@ -168,9 +266,19 @@ class FloudBot:
         keyboard.append(
             [{"text": "Осколки и крафт", "callback_data": "shards"}]
         )
+        keyboard.append(
+            [
+                {
+                    "text": f"Ежедневные {DAILY_SCROLL_COUNT} прокрутов",
+                    "callback_data": "daily",
+                },
+                {"text": "Пригласить друга", "callback_data": "refer"},
+            ]
+        )
         self.api.send_message(
             chat_id,
-            "Выберите вселенную. Бот случайным образом выдаст карту в вашу коллекцию.",
+            "Выберите вселенную. Бот случайным образом выдаст карту в вашу коллекцию.\n"
+            "Промокод можно активировать командой /code <промокод>.",
             inline_keyboard=keyboard,
         )
 

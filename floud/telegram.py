@@ -59,6 +59,9 @@ class TelegramAPI:
             payload["reply_markup"] = {"inline_keyboard": inline_keyboard}
         return self.call("sendPhoto", payload)
 
+    def get_me(self):
+        return self.call("getMe")
+
     def answer_callback_query(self, callback_query_id):
         return self.call(
             "answerCallbackQuery",

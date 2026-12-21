@@ -13,15 +13,21 @@ def main():
     if not token:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set")
     database = CollectionDatabase(os.environ.get("FLOUD_DB_PATH", "floud.db"))
+    api = TelegramAPI(token)
+    try:
+        bot_username = api.get_me().get("username", "")
+    except RuntimeError as error:
+        raise SystemExit(f"Cannot get bot info: {error}")
     bot = FloudBot(
-        TelegramAPI(token),
+        api,
         database,
         images=JikanCharacterImages(),
+        bot_username=bot_username,
     )
     offset = None
     while True:
         try:
-            updates = bot.api.get_updates(offset=offset)
+            updates = api.get_updates(offset=offset)
         except RuntimeError as error:
             print(error, file=sys.stderr)
             time.sleep(5)

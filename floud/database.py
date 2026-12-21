@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime, timezone
 
 from .cards import CARD_BY_ID, RARITIES, RARITY_ORDER
 
@@ -44,9 +45,47 @@ class CollectionDatabase:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_scrolls_user_id ON scrolls (user_id)"
             )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS daily_rewards (
+                    user_id TEXT PRIMARY KEY,
+                    last_claim_date TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS referrals (
+                    invitee_id TEXT PRIMARY KEY,
+                    inviter_id TEXT NOT NULL,
+                    rewarded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_referrals_inviter_id "
+                "ON referrals (inviter_id)"
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS promo_redemptions (
+                    user_id TEXT NOT NULL,
+                    code TEXT NOT NULL,
+                    redeemed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (user_id, code)
+                )
+                """
+            )
 
     def _connect(self):
         return sqlite3.connect(self.path)
+
+    @staticmethod
+    def _insert_scrolls(connection, user_id, rarities):
+        connection.executemany(
+            "INSERT INTO scrolls (user_id, rarity) VALUES (?, ?)",
+            [(str(user_id), rarity) for rarity in rarities],
+        )
 
     def add_card(self, user_id, card):
         with self._connect() as connection:
@@ -122,10 +161,7 @@ class CollectionDatabase:
             )
             if cursor.rowcount != 1:
                 return False
-            connection.execute(
-                "INSERT INTO scrolls (user_id, rarity) VALUES (?, ?)",
-                (str(user_id), rarity),
-            )
+            self._insert_scrolls(connection, user_id, [rarity])
         return True
 
     def get_scroll_counts(self, user_id):
@@ -139,3 +175,50 @@ class CollectionDatabase:
         for rarity, count in rows:
             counts[rarity] = count
         return counts
+
+    def add_scrolls(self, user_id, rarities):
+        with self._connect() as connection:
+            self._insert_scrolls(connection, user_id, rarities)
+
+    def claim_daily(self, user_id, rarities):
+        today = datetime.now(timezone.utc).date().isoformat()
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT last_claim_date FROM daily_rewards WHERE user_id = ?",
+                (str(user_id),),
+            ).fetchone()
+            if row and row[0] == today:
+                return False
+            connection.execute(
+                """
+                INSERT INTO daily_rewards (user_id, last_claim_date) VALUES (?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET last_claim_date = excluded.last_claim_date
+                """,
+                (str(user_id), today),
+            )
+            self._insert_scrolls(connection, user_id, rarities)
+            return True
+
+    def register_referral(self, inviter_id, invitee_id, rarities):
+        if inviter_id == invitee_id:
+            return False
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "INSERT OR IGNORE INTO referrals (invitee_id, inviter_id) VALUES (?, ?)",
+                (invitee_id, inviter_id),
+            )
+            if cursor.rowcount != 1:
+                return False
+            self._insert_scrolls(connection, inviter_id, rarities)
+            return True
+
+    def redeem_promo(self, user_id, code, rarities):
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "INSERT OR IGNORE INTO promo_redemptions (user_id, code) VALUES (?, ?)",
+                (str(user_id), code),
+            )
+            if cursor.rowcount != 1:
+                return False
+            self._insert_scrolls(connection, user_id, rarities)
+            return True

@@ -43,6 +43,27 @@ class CollectionDatabaseTests(unittest.TestCase):
         self.assertEqual({"epic": 1}, self.database.get_scroll_counts("1"))
         self.assertFalse(self.database.craft_scroll("1", "epic"))
 
+    def test_daily_reward_once_per_day(self):
+        rewards = ["common"] * 5
+        self.assertTrue(self.database.claim_daily("1", rewards))
+        self.assertFalse(self.database.claim_daily("1", rewards))
+        self.assertEqual({"common": 5}, self.database.get_scroll_counts("1"))
+
+    def test_referral_rewards_inviter_once(self):
+        rewards = ["rare"] * 10
+        self.assertTrue(self.database.register_referral("1", "2", rewards))
+        self.assertFalse(self.database.register_referral("1", "2", rewards))
+        self.assertEqual({"rare": 10}, self.database.get_scroll_counts("1"))
+        self.assertEqual({}, self.database.get_scroll_counts("2"))
+        self.assertFalse(self.database.register_referral("2", "2", rewards))
+
+    def test_promo_code_once_per_user(self):
+        rewards = ["epic"] * 5
+        self.assertTrue(self.database.redeem_promo("1", "FLOUD5", rewards))
+        self.assertFalse(self.database.redeem_promo("1", "FLOUD5", rewards))
+        self.assertEqual({"epic": 5}, self.database.get_scroll_counts("1"))
+        self.assertTrue(self.database.redeem_promo("2", "FLOUD5", rewards))
+
 
 if __name__ == "__main__":
     unittest.main()

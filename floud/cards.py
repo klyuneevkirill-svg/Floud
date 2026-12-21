@@ -100,14 +100,19 @@ def cards_for_universe(universe_id):
     return tuple(card for card in CARDS if card.universe == universe_id)
 
 
-def draw_card(universe_id, rng=None):
-    cards = cards_for_universe(universe_id)
+def draw_rarity(rng=None):
     rng = rng or Random()
-    rarity_id = rng.choices(
+    return rng.choices(
         RARITY_ORDER,
         weights=[RARITIES[item].weight for item in RARITY_ORDER],
         k=1,
     )[0]
+
+
+def draw_card(universe_id, rng=None):
+    cards = cards_for_universe(universe_id)
+    rng = rng or Random()
+    rarity_id = draw_rarity(rng)
     candidates = [card for card in cards if card.rarity == rarity_id]
     return rng.choice(candidates)
 
