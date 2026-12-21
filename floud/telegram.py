@@ -51,6 +51,14 @@ class TelegramAPI:
             payload["reply_markup"] = {"inline_keyboard": inline_keyboard}
         return self.call("sendMessage", payload)
 
+    def send_photo(self, chat_id, photo, caption=None, inline_keyboard=None):
+        payload = {"chat_id": chat_id, "photo": photo}
+        if caption is not None:
+            payload["caption"] = caption
+        if inline_keyboard is not None:
+            payload["reply_markup"] = {"inline_keyboard": inline_keyboard}
+        return self.call("sendPhoto", payload)
+
     def answer_callback_query(self, callback_query_id):
         return self.call(
             "answerCallbackQuery",

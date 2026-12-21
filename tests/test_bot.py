@@ -23,8 +23,23 @@ class FakeAPI:
             }
         )
 
+    def send_photo(self, chat_id, photo, caption=None, inline_keyboard=None):
+        self.messages.append(
+            {
+                "chat_id": chat_id,
+                "text": caption,
+                "photo": photo,
+                "inline_keyboard": inline_keyboard,
+            }
+        )
+
     def answer_callback_query(self, callback_query_id):
         self.answered.append(callback_query_id)
+
+
+class FakeImages:
+    def get_image_url(self, card):
+        return "https://example.com/character.jpg"
 
 
 class FloudBotTests(unittest.TestCase):
@@ -103,6 +118,16 @@ class FloudBotTests(unittest.TestCase):
             "Легендарная: осколков 10/10",
             self.api.messages[-1]["text"],
         )
+
+    def test_card_photo_and_stats(self):
+        self.bot.images = FakeImages()
+        self.bot.handle_update(self.callback_update("callback-4", "universe:naruto"))
+        message = self.api.messages[-1]
+        self.assertEqual("https://example.com/character.jpg", message["photo"])
+        self.assertIn("Атака:", message["text"])
+        self.assertIn("Защита:", message["text"])
+        self.assertIn("Здоровье:", message["text"])
+        self.assertIn("Скорость:", message["text"])
 
 
 if __name__ == "__main__":

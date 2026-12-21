@@ -4,6 +4,7 @@ import time
 
 from floud.bot import FloudBot
 from floud.database import CollectionDatabase
+from floud.jikan import JikanCharacterImages
 from floud.telegram import TelegramAPI
 
 
@@ -12,7 +13,11 @@ def main():
     if not token:
         raise SystemExit("TELEGRAM_BOT_TOKEN is not set")
     database = CollectionDatabase(os.environ.get("FLOUD_DB_PATH", "floud.db"))
-    bot = FloudBot(TelegramAPI(token), database)
+    bot = FloudBot(
+        TelegramAPI(token),
+        database,
+        images=JikanCharacterImages(),
+    )
     offset = None
     while True:
         try:

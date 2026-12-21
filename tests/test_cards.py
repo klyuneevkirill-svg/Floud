@@ -34,6 +34,14 @@ class CardsTests(unittest.TestCase):
         card = next(card for card in CARDS if card.rarity == "legendary")
         self.assertEqual(RARITIES["legendary"].power, card_power(card))
 
+    def test_cards_have_stats_and_search_names(self):
+        for card in CARDS:
+            self.assertTrue(card.search_name)
+            self.assertGreater(card.attack, 0)
+            self.assertGreater(card.defense, 0)
+            self.assertGreater(card.health, 0)
+            self.assertGreater(card.speed, 0)
+
     def test_unknown_universe_is_rejected(self):
         with self.assertRaises(ValueError):
             draw_card("unknown", Random(1))

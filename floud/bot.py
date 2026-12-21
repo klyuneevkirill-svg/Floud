@@ -19,7 +19,11 @@ def format_card(card):
         f"{card.name}\n"
         f"Вселенная: {UNIVERSE_LABELS[card.universe]}\n"
         f"Редкость: {rarity.name}\n"
-        f"Сила: {card_power(card)}"
+        f"Сила: {card_power(card)}\n"
+        f"Атака: {card.attack}\n"
+        f"Защита: {card.defense}\n"
+        f"Здоровье: {card.health}\n"
+        f"Скорость: {card.speed}"
     )
 
 
@@ -40,16 +44,19 @@ def format_collection(cards):
         card = CARD_BY_ID[card_id]
         rarity = RARITIES[card.rarity]
         lines.append(
-            f"{card.name} ×{count} — {rarity.name}, сила {card_power(card)}"
+            f"{card.name} ×{count} — {rarity.name}, сила {card_power(card)}\n"
+            f"Атака: {card.attack}, защита: {card.defense}, "
+            f"здоровье: {card.health}, скорость: {card.speed}"
         )
     return "\n".join(lines)
 
 
 class FloudBot:
-    def __init__(self, api: TelegramAPI, database: CollectionDatabase, rng=None):
+    def __init__(self, api: TelegramAPI, database: CollectionDatabase, rng=None, images=None):
         self.api = api
         self.database = database
         self.rng = rng or Random()
+        self.images = images
 
     def handle_update(self, update):
         if "callback_query" in update:
@@ -101,11 +108,11 @@ class FloudBot:
             return
         self.database.add_card(user_id, card)
         total = self.database.count(user_id)
-        self.api.send_message(
-            chat_id,
+        text = (
             f"Выпала карта!\n{format_card(card)}\n"
-            f"Всего карт в коллекции: {total}.",
+            f"Всего карт в коллекции: {total}."
         )
+        self.send_card_message(chat_id, card, text)
 
     def handle_duplicate_card(self, chat_id, user_id, card):
         rarity = RARITIES[card.rarity]
@@ -126,7 +133,7 @@ class FloudBot:
                     }
                 ]
             ]
-        self.api.send_message(chat_id, text, inline_keyboard=keyboard)
+        self.send_card_message(chat_id, card, text, inline_keyboard=keyboard)
 
     def handle_craft_callback(self, chat_id, user_id, data):
         rarity_id = data.split(":", 1)[1]
@@ -199,3 +206,18 @@ class FloudBot:
             "\n".join(lines),
             inline_keyboard=keyboard or None,
         )
+
+    def send_card_message(self, chat_id, card, text, inline_keyboard=None):
+        image_url = self.images.get_image_url(card) if self.images else None
+        if image_url:
+            try:
+                self.api.send_photo(
+                    chat_id,
+                    image_url,
+                    caption=text,
+                    inline_keyboard=inline_keyboard,
+                )
+                return
+            except RuntimeError:
+                pass
+        self.api.send_message(chat_id, text, inline_keyboard=inline_keyboard)
