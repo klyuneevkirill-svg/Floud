@@ -2,8 +2,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from random import Random
+from unittest.mock import patch
 
 from floud.bot import FloudBot
+from floud.cards import CARD_BY_ID
 from floud.database import CollectionDatabase
 
 
@@ -35,46 +37,72 @@ class FloudBotTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_universe_callback_awards_card(self):
-        self.bot.handle_update(
-            {
-                "callback_query": {
-                    "id": "callback-1",
-                    "from": {"id": 42},
-                    "message": {"chat": {"id": 42}},
-                    "data": "universe:naruto",
-                }
+    def callback_update(self, callback_id, data):
+        return {
+            "callback_query": {
+                "id": callback_id,
+                "from": {"id": 42},
+                "message": {"chat": {"id": 42}},
+                "data": data,
             }
-        )
+        }
+
+    def message_update(self, text):
+        return {
+            "message": {
+                "text": text,
+                "chat": {"id": 42},
+                "from": {"id": 42},
+            }
+        }
+
+    def test_universe_callback_awards_card(self):
+        self.bot.handle_update(self.callback_update("callback-1", "universe:naruto"))
         self.assertEqual(1, self.database.count("42"))
         self.assertEqual(["callback-1"], self.api.answered)
         self.assertIn("Выпала карта!", self.api.messages[-1]["text"])
 
+    def test_duplicate_awards_shard_only(self):
+        card = CARD_BY_ID["naruto-common"]
+        self.database.add_card("42", card)
+        with patch("floud.bot.draw_card", return_value=card):
+            self.bot.handle_update(
+                self.callback_update("callback-2", "universe:naruto")
+            )
+        self.assertEqual(1, self.database.count("42"))
+        self.assertEqual(1, self.database.get_shard_counts("42")["common"])
+        self.assertIn("Карта повторяется!", self.api.messages[-1]["text"])
+        self.assertIsNone(self.api.messages[-1]["inline_keyboard"])
+
     def test_start_sends_universe_keyboard(self):
-        self.bot.handle_update(
-            {
-                "message": {
-                    "text": "/start",
-                    "chat": {"id": 42},
-                    "from": {"id": 42},
-                }
-            }
-        )
+        self.bot.handle_update(self.message_update("/start"))
         keyboard = self.api.messages[-1]["inline_keyboard"]
-        self.assertEqual(7, len(keyboard))
+        self.assertEqual(8, len(keyboard))
         self.assertEqual("universe:naruto", keyboard[0][0]["callback_data"])
+        self.assertEqual("shards", keyboard[-1][0]["callback_data"])
 
     def test_empty_collection(self):
-        self.bot.handle_update(
-            {
-                "message": {
-                    "text": "/collection",
-                    "chat": {"id": 42},
-                    "from": {"id": 42},
-                }
-            }
-        )
+        self.bot.handle_update(self.message_update("/collection"))
         self.assertIn("Коллекция пуста", self.api.messages[-1]["text"])
+
+    def test_craft_scroll_callback(self):
+        for _ in range(10):
+            self.database.add_shard("42", "rare")
+        self.bot.handle_update(self.callback_update("callback-3", "craft:rare"))
+        self.assertEqual(0, self.database.get_shard_counts("42")["rare"])
+        self.assertEqual({"rare": 1}, self.database.get_scroll_counts("42"))
+        self.assertIn("скрафчен", self.api.messages[-1]["text"])
+
+    def test_shards_screen_offers_craft(self):
+        for _ in range(10):
+            self.database.add_shard("42", "legendary")
+        self.bot.handle_update(self.message_update("/shards"))
+        keyboard = self.api.messages[-1]["inline_keyboard"]
+        self.assertEqual("craft:legendary", keyboard[0][0]["callback_data"])
+        self.assertIn(
+            "Легендарная: осколков 10/10",
+            self.api.messages[-1]["text"],
+        )
 
 
 if __name__ == "__main__":

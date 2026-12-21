@@ -66,6 +66,8 @@ class FloudBot:
             self.api.send_message(chat_id, format_rarities())
         elif text == "/collection":
             self.send_collection(chat_id, str(message["from"]["id"]))
+        elif text == "/shards":
+            self.send_shards(chat_id, str(message["from"]["id"]))
         else:
             self.send_start_menu(chat_id)
 
@@ -76,24 +78,74 @@ class FloudBot:
         user_id = str(query["from"]["id"])
         self.api.answer_callback_query(callback_id)
         if data.startswith("universe:"):
-            universe_id = data.split(":", 1)[1]
-            if universe_id not in UNIVERSE_LABELS:
-                self.api.send_message(chat_id, "Неизвестная вселенная. Выберите другую.")
-                return
-            card = draw_card(universe_id, self.rng)
-            self.database.add_card(user_id, card)
-            total = self.database.count(user_id)
-            self.api.send_message(
-                chat_id,
-                f"Выпала карта!\n{format_card(card)}\n"
-                f"Всего карт в коллекции: {total}.",
-            )
+            self.handle_universe_callback(chat_id, user_id, data)
         elif data == "rarities":
             self.api.send_message(chat_id, format_rarities())
         elif data == "collection":
             self.send_collection(chat_id, user_id)
+        elif data == "shards":
+            self.send_shards(chat_id, user_id)
+        elif data.startswith("craft:"):
+            self.handle_craft_callback(chat_id, user_id, data)
         else:
             self.send_start_menu(chat_id)
+
+    def handle_universe_callback(self, chat_id, user_id, data):
+        universe_id = data.split(":", 1)[1]
+        if universe_id not in UNIVERSE_LABELS:
+            self.api.send_message(chat_id, "Неизвестная вселенная. Выберите другую.")
+            return
+        card = draw_card(universe_id, self.rng)
+        if self.database.has_card(user_id, card.id):
+            self.handle_duplicate_card(chat_id, user_id, card)
+            return
+        self.database.add_card(user_id, card)
+        total = self.database.count(user_id)
+        self.api.send_message(
+            chat_id,
+            f"Выпала карта!\n{format_card(card)}\n"
+            f"Всего карт в коллекции: {total}.",
+        )
+
+    def handle_duplicate_card(self, chat_id, user_id, card):
+        rarity = RARITIES[card.rarity]
+        shard_count = self.database.add_shard(user_id, card.rarity)
+        text = (
+            f"Карта повторяется!\n{format_card(card)}\n"
+            f"Вы получаете 1 осколок редкости «{rarity.name}».\n"
+            f"Осколков этой редкости: {shard_count}. Для крафта нужно 10."
+        )
+        keyboard = None
+        if shard_count >= 10:
+            text += "\nМожно скрафтить прокрут этой редкости."
+            keyboard = [
+                [
+                    {
+                        "text": f"Скрафтить прокрут ({rarity.name})",
+                        "callback_data": f"craft:{card.rarity}",
+                    }
+                ]
+            ]
+        self.api.send_message(chat_id, text, inline_keyboard=keyboard)
+
+    def handle_craft_callback(self, chat_id, user_id, data):
+        rarity_id = data.split(":", 1)[1]
+        if rarity_id not in RARITIES:
+            self.api.send_message(chat_id, "Неизвестная редкость.")
+            return
+        rarity = RARITIES[rarity_id]
+        if not self.database.craft_scroll(user_id, rarity_id):
+            self.api.send_message(
+                chat_id,
+                f"Недостаточно осколков редкости «{rarity.name}». Нужно 10.",
+            )
+            return
+        remaining = self.database.get_shard_counts(user_id)[rarity_id]
+        self.api.send_message(
+            chat_id,
+            f"Прокрут редкости «{rarity.name}» скрафчен!\n"
+            f"Осталось осколков этой редкости: {remaining}.",
+        )
 
     def send_start_menu(self, chat_id):
         keyboard = [
@@ -106,6 +158,9 @@ class FloudBot:
                 {"text": "Моя коллекция", "callback_data": "collection"},
             ]
         )
+        keyboard.append(
+            [{"text": "Осколки и крафт", "callback_data": "shards"}]
+        )
         self.api.send_message(
             chat_id,
             "Выберите вселенную. Бот случайным образом выдаст карту в вашу коллекцию.",
@@ -115,3 +170,32 @@ class FloudBot:
     def send_collection(self, chat_id, user_id):
         cards = self.database.get_cards(user_id)
         self.api.send_message(chat_id, format_collection(cards))
+
+    def send_shards(self, chat_id, user_id):
+        shard_counts = self.database.get_shard_counts(user_id)
+        scroll_counts = self.database.get_scroll_counts(user_id)
+        lines = ["Осколки и прокруты:"]
+        keyboard = []
+        for rarity_id in RARITY_ORDER:
+            rarity = RARITIES[rarity_id]
+            count = shard_counts[rarity_id]
+            lines.append(
+                f"{rarity.name}: осколков {count}/10, "
+                f"прокрутов {scroll_counts.get(rarity_id, 0)}"
+            )
+            if count >= 10:
+                keyboard.append(
+                    [
+                        {
+                            "text": f"Скрафтить прокрут ({rarity.name})",
+                            "callback_data": f"craft:{rarity_id}",
+                        }
+                    ]
+                )
+        if not keyboard:
+            lines.append("\nДля крафта нужно 10 осколков одной редкости.")
+        self.api.send_message(
+            chat_id,
+            "\n".join(lines),
+            inline_keyboard=keyboard or None,
+        )
